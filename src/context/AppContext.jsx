@@ -7,7 +7,7 @@ import { checkAchievements } from '../lib/achievements.js';
 import { exportData } from '../lib/exportImport.js';
 import {
   getTodayStr, getDayOfWeek, getPrevDateStr, getCurrentWeekDays,
-  getWeekStart, getDateStrDaysAgo,
+  getWeekStart,
 } from '../lib/dateUtils.js';
 
 const AppContext = createContext(null);
@@ -17,19 +17,8 @@ function computeStats(days) {
 
   let totalXP = entries.reduce((s, [, d]) => s + (d.xp_earned || 0), 0);
 
-  // Level decay: check for 7+ consecutive empty days ending today
-  let emptyRun = 0;
-  for (let i = 0; i < 30; i++) {
-    const ds = getDateStrDaysAgo(i);
-    const d = days[ds];
-    const hasChecks = d && Object.values(d.checked || {}).some(Boolean);
-    if (!hasChecks) emptyRun++;
-    else { emptyRun = 0; }
-  }
-  const decayLevels = emptyRun >= 7 ? Math.floor(emptyRun / 7) : 0;
-
-  let level = getLevelFromXP(Math.max(0, totalXP));
-  level = Math.max(1, level - decayLevels);
+  // Level is purely XP-based — no decay penalty
+  const level = getLevelFromXP(Math.max(0, totalXP));
 
   const title = getTitle(level);
   const threshold = getLevelThreshold(level);
@@ -37,22 +26,32 @@ function computeStats(days) {
   const xpInLevel = getXPProgressInLevel(Math.max(0, totalXP), level);
   const xpToNext = getXPToNextLevel(level);
 
-  // Current streak
+  // Current streak — Snapchat style: resets only if a full calendar day passes with zero check-ins.
+  // A partially-completed day (any check-in at all) keeps the streak alive.
+  // If today has no check-ins yet, start counting from yesterday so an incomplete
+  // day-in-progress never resets the streak.
   const today = getTodayStr();
   let streak = 0;
   let cur = today;
+  const todayEntry = days[today];
+  const todayHasCheckins = todayEntry && Object.values(todayEntry.checked || {}).some(Boolean);
+  if (!todayHasCheckins) {
+    cur = getPrevDateStr(today);
+  }
   for (let i = 0; i < 365; i++) {
     const d = days[cur];
-    if (!d || !['GOLD', 'SILVER'].includes(d.tier)) break;
+    const hasCheckins = d && Object.values(d.checked || {}).some(Boolean);
+    if (!hasCheckins) break;
     streak++;
     cur = getPrevDateStr(cur);
   }
 
-  // Best streak (scan all chronologically)
+  // Best streak (scan all chronologically — any check-in counts, consistent with current streak)
   let bestStreak = streak;
   let runStreak = 0;
   for (const [, d] of entries) {
-    if (['GOLD', 'SILVER'].includes(d.tier)) {
+    const hasCheckins = Object.values(d.checked || {}).some(Boolean);
+    if (hasCheckins) {
       runStreak++;
       if (runStreak > bestStreak) bestStreak = runStreak;
     } else {
